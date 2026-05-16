@@ -1,0 +1,6 @@
+board:
+  name: stm32mp157d_dk1
+  full_name: STM32MP157D-DK1 Discovery
+  vendor: st
+  socs:
+    - name: stm32mp157cxx
