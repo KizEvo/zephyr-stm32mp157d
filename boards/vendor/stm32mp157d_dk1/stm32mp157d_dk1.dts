@@ -28,15 +28,6 @@
 		zephyr,sram = &mcusram;
 	};
 
-	leds {
-		compatible = "gpio-leds";
-
-		orange_led_1: led_1 {
-			gpios = <&gpioh 7 GPIO_ACTIVE_HIGH>;
-			label = "LD7";
-		};
-	};
-
 	gpio_keys {
 		compatible = "gpio-keys";
 
@@ -48,8 +39,14 @@
 	};
 
 	aliases {
-		led0 = &orange_led_1;
 		sw0 = &user_button;
+	};
+
+	blink_led: blink-led {
+		compatible = "blink-gpio-led";
+		led-gpios = <&gpioh 7 GPIO_ACTIVE_HIGH>;
+		blink-period-ms = <1000>;
+		status = "okay";
 	};
 };
 
