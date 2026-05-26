@@ -29,6 +29,8 @@
 
 		zephyr,ipc_shm = &mcusram3;
 		zephyr,ipc = &mailbox;
+
+		zephyr,console = &usart3;
 	};
 
 	mcusram3: memory1@10040000 {
