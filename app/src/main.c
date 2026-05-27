@@ -49,11 +49,18 @@ LOG_MODULE_REGISTER(main, CONFIG_APP_LOG_LEVEL);
 #define APP_TTY_TASK_STACK_SIZE (1536)
 
 K_THREAD_STACK_DEFINE(thread_mng_stack, APP_TASK_STACK_SIZE);
+K_THREAD_STACK_DEFINE(thread_rp__client_stack, APP_TASK_STACK_SIZE);
+
+struct rpmsg_rcv_msg {
+	void *data;
+	size_t len;
+};
 
 static const struct device *const ipm_handle =
 	DEVICE_DT_GET(DT_CHOSEN(zephyr_ipc));
 
 static struct k_thread thread_mng_data;
+static struct k_thread thread_rp__client_data;
 
 static struct metal_io_region shm_io_data; /* shared memory */
 static struct metal_io_region rsc_io_data; /* rsc_table memory */
@@ -63,6 +70,10 @@ static struct rpmsg_device *rpdev;
 
 static struct rpmsg_virtio_device rvdev;
 
+static char rx_sc_msg[20];  /* should receive "Hello world!" */
+static struct rpmsg_endpoint sc_ept;
+static struct rpmsg_rcv_msg sc_msg = {.data = rx_sc_msg};
+
 static struct metal_io_region *shm_io = &shm_io_data;
 static struct metal_io_region *rsc_io = &rsc_io_data;
 
@@ -70,6 +81,7 @@ static metal_phys_addr_t shm_physmap = SHM_START_ADDR;
 static metal_phys_addr_t rsc_tab_physmap;
 
 static K_SEM_DEFINE(ipm_data_sem, 0, 1);
+static K_SEM_DEFINE(data_sc_sem, 0, 1);
 
 static void platform_ipm_callback(const struct device *dev, void *context,
 				  uint32_t id, volatile void *data)
@@ -95,6 +107,15 @@ static void new_service_cb(struct rpmsg_device *rdev, const char *name,
 		__func__, name);
 }
 
+static int rpmsg_recv_cs_callback(struct rpmsg_endpoint *ept, void *data,
+				  size_t len, uint32_t src, void *priv)
+{
+	memcpy(sc_msg.data, data, len);
+	sc_msg.len = len;
+	k_sem_give(&data_sc_sem);
+
+	return RPMSG_SUCCESS;
+}
 
 int platform_init(void)
 {
@@ -223,7 +244,10 @@ void rpmsg_mng_task(void *arg1, void *arg2, void *arg3)
 		goto task_end;
 	}
 
-	LOG_INF("OpenAMP[remote] Init success");
+	LOG_INF("OpenAMP[remote] Init success, start rpmsg client");
+
+	/* start the rpmsg clients */
+	k_sem_give(&data_sc_sem);
 
 	while (1) {
 		// Wait for incoming message
@@ -237,6 +261,40 @@ task_end:
 	cleanup_system();
 
 	LOG_INF("OpenAMP[remote] demo ended");
+}
+
+void app_rpmsg_client_sample(void *arg1, void *arg2, void *arg3)
+{
+	ARG_UNUSED(arg1);
+	ARG_UNUSED(arg2);
+	ARG_UNUSED(arg3);
+
+	unsigned int msg_cnt = 0;
+	int ret = 0;
+
+	k_sem_take(&data_sc_sem, K_FOREVER);
+
+	LOG_INF("OpenAMP[remote] Linux sample client responder started");
+
+	ret = rpmsg_create_ept(&sc_ept, rpdev, "rpmsg-client-sample",
+			       RPMSG_ADDR_ANY, RPMSG_ADDR_ANY,
+			       rpmsg_recv_cs_callback, NULL);
+	if (ret) {
+		LOG_ERR("[Linux sample client] Could not create endpoint: %d", ret);
+		goto task_end;
+	}
+
+	while (msg_cnt < 100) {
+		k_sem_take(&data_sc_sem, K_FOREVER);
+		msg_cnt++;
+		LOG_INF("[Linux sample client] incoming msg %d: %.*s", msg_cnt, sc_msg.len,
+			(char *)sc_msg.data);
+		rpmsg_send(&sc_ept, sc_msg.data, sc_msg.len);
+	}
+	rpmsg_destroy_ept(&sc_ept);
+
+task_end:
+	LOG_INF("OpenAMP Linux sample client responder ended");
 }
 
 int main(void)
@@ -263,6 +321,9 @@ int main(void)
 	k_thread_create(&thread_mng_data, thread_mng_stack, APP_TASK_STACK_SIZE,
 			rpmsg_mng_task,
 			NULL, NULL, NULL, K_PRIO_COOP(8), 0, K_NO_WAIT);
+	k_thread_create(&thread_rp__client_data, thread_rp__client_stack, APP_TASK_STACK_SIZE,
+			app_rpmsg_client_sample,
+			NULL, NULL, NULL, K_PRIO_COOP(7), 0, K_NO_WAIT);
 
 	blink_set_period_ms(blink, period_ms);
 	LOG_INF("Start blinking forever\n");
